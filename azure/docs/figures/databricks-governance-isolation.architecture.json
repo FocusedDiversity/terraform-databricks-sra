@@ -1,0 +1,469 @@
+{
+  "umf": "0.10.0",
+  "id": "visual:databricks-governance-isolation",
+  "vocabularies": {
+    "umf.visual": {
+      "version": "1.6.0"
+    }
+  },
+  "extensions": {
+    "umf.visual": {
+      "id": "databricks-governance-isolation",
+      "kind": "flow",
+      "form": "architecture",
+      "title": "Governance, data access boundaries & admin separation",
+      "question": "How does the platform prevent admins from reading regulated data and enforce data access boundaries at the data layer?",
+      "takeaway": "Human workspace admins are restricted (RestrictWorkspaceAdmins + PIM) and their escalation paths are closed: no standing admins, no-member catalog owner groups, ISOLATED workspace bindings, and no human Azure storage roles. row/domain-level data access boundaries rely on table-level ABAC fed by an entitlement source.",
+      "audience": "security",
+      "source": {
+        "path": "azure/docs/architecture.md"
+      },
+      "invariants": [
+        {
+          "id": "inv-no-admin-read",
+          "label": "Restricted workspace admins",
+          "value": "Closed escalation paths",
+          "detail": "Separate PIM admin accounts, central governance metastore admin, RestrictWorkspaceAdmins (RESTRICT_TOKENS_AND_JOB_RUN_AS), and Access Connector storage access.",
+          "scope": [
+            "admins",
+            "admin-ws",
+            "cat-owner",
+            "adls-iso"
+          ]
+        },
+        {
+          "id": "inv-no-pats",
+          "label": "Zero personal access tokens",
+          "value": "Disabled in workspace_conf.tf",
+          "detail": "PAT creation disabled on every workspace; humans use Entra SSO, automation uses federated OIDC.",
+          "scope": [
+            "entra-aim",
+            "auto-sp"
+          ]
+        },
+        {
+          "id": "inv-abac",
+          "label": "Data-layer data access boundaries",
+          "value": "ISOLATED + ABAC",
+          "detail": "Catalogs bound ISOLATED to restricted workspaces; row filters and column masks keyed on Entra group membership.",
+          "scope": [
+            "uc-cat",
+            "abac-pol",
+            "ent-src"
+          ]
+        }
+      ],
+      "flows": [
+        {
+          "id": "gov-admin",
+          "title": "Just-in-time governance without data access",
+          "goal": "Operators govern workspaces and catalogs without ever holding or granting themselves read access.",
+          "steps": [
+            {
+              "id": "ga1",
+              "title": "PIM-activated admin role",
+              "caption": "Operators activate time-boxed PIM eligibility on a dedicated admin account; creator-admin pass-through is closed.",
+              "focus": [
+                "admins",
+                "entra-aim"
+              ]
+            },
+            {
+              "id": "ga2",
+              "title": "Govern via admin workspace & IaC",
+              "caption": "Governance runs via API/IaC through the automation SP; sensitive catalogs are owned by a account-level governance group.",
+              "focus": [
+                "admin-ws",
+                "auto-sp",
+                "cat-owner",
+                "uc-cat"
+              ]
+            },
+            {
+              "id": "ga3",
+              "title": "Direct data, non-prod & storage bypass blocked",
+              "caption": "ISOLATED bindings block reads from both admin and non-prod workspaces; only the Access Connector holds Storage Blob Data Contributor.",
+              "focus": [
+                "admins",
+                "admin-ws",
+                "nonprod-ws",
+                "uc-cat",
+                "adls-iso"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "gov-abac",
+          "title": "Data-access-boundary enforcement for readers",
+          "goal": "Domain-scoped data is filtered at the data layer before reaching apps, dashboards or models.",
+          "steps": [
+            {
+              "id": "gw1",
+              "title": "Sync access groups to Entra ID",
+              "caption": "Authoritative enterprise entitlement source feeds Entra groups synced by AIM.",
+              "focus": [
+                "ent-src",
+                "entra-aim"
+              ]
+            },
+            {
+              "id": "gw2",
+              "title": "Query via confidential-prod under Unity Catalog ABAC",
+              "caption": "Entitled readers enter through confidential-prod (ISOLATED bound); table-level ABAC policies (GA) apply row filters and column masks based on group membership.",
+              "focus": [
+                "readers",
+                "prod-ws",
+                "uc-cat",
+                "abac-pol",
+                "adls-iso"
+              ]
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "actors",
+          "label": "Personas & authoritative sources",
+          "role": "zone",
+          "tier": 1
+        },
+        {
+          "id": "id-plane",
+          "label": "Identity & automation plane (Entra ID)",
+          "role": "zone",
+          "tier": 2
+        },
+        {
+          "id": "uc-plane",
+          "label": "Databricks Unity Catalog & workspaces",
+          "role": "zone",
+          "tier": 3
+        },
+        {
+          "id": "data-plane",
+          "label": "Storage, keys & audit plane (Azure)",
+          "role": "zone",
+          "tier": 4
+        }
+      ],
+      "nodes": [
+        {
+          "id": "admins",
+          "label": "Platform operators",
+          "detail": "Separate admin accounts; PIM-eligible only",
+          "role": "actor",
+          "group": "actors",
+          "provider": "user"
+        },
+        {
+          "id": "readers",
+          "label": "Enterprise users & apps",
+          "detail": "SSO + on-behalf-of-user / app service principals",
+          "role": "actor",
+          "group": "actors",
+          "provider": "user"
+        },
+        {
+          "id": "ent-src",
+          "label": "Entitlement source",
+          "detail": "Enterprise identity / group feed (Target)",
+          "role": "own",
+          "group": "actors",
+          "provider": "custom",
+          "status": "unknown",
+          "statusLabel": "Open: entitlement integration",
+          "maturity": "open"
+        },
+        {
+          "id": "entra-aim",
+          "label": "Entra ID + AIM + PIM",
+          "detail": "Entra ID access groups; Conditional Access; no PATs",
+          "role": "external",
+          "group": "id-plane",
+          "provider": "azure",
+          "artifacts": [
+            "azure/foundation/deploy_principals.tf",
+            "azure/workspace/entitlements.tf"
+          ]
+        },
+        {
+          "id": "auto-sp",
+          "label": "Automation service principals (OIDC)",
+          "detail": "Deploy, ingest & run_as principals; least privilege",
+          "role": "own",
+          "group": "id-plane",
+          "provider": "custom",
+          "artifacts": [
+            "azure/foundation/deploy_principals.tf",
+            "azure/foundation/run_as_principals.tf"
+          ]
+        },
+        {
+          "id": "cat-owner",
+          "label": "account-level governance owner groups (admins_group_name)",
+          "detail": "Own sensitive catalogs; blocks human self-grant",
+          "role": "external",
+          "group": "id-plane",
+          "provider": "azure",
+          "artifacts": [
+            "azure/workspace/catalogs.tf"
+          ]
+        },
+        {
+          "id": "admin-ws",
+          "label": "admin workspace (Isolated)",
+          "detail": "data-management sub; governance API & SAT only; Restrict workspace admins ON",
+          "role": "platform",
+          "group": "uc-plane",
+          "provider": "databricks",
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/foundation/metastore.tf",
+            "azure/tf/modules/sat/main.tf"
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Restrict workspace admins",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/admin/workspace-settings/restrict-workspace-admins",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "prod-ws",
+          "label": "confidential-prod workspace (Isolated)",
+          "detail": "data-platform-prod sub; bound ISOLATED (READ_WRITE); Restrict workspace admins ON",
+          "role": "platform",
+          "group": "uc-plane",
+          "provider": "databricks",
+          "summary": "Production confidential workload workspace in data-platform-prod. Explicitly bound to confidential_prod_<domain> catalogs; users and apps query regulated data here under ABAC.",
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/workspace/workspace_conf.tf",
+            "azure/examples/five-workspace-caf/workspace-root/confidential-prod.example.tfvars"
+          ],
+          "maturity": "ga"
+        },
+        {
+          "id": "nonprod-ws",
+          "label": "Non-prod workspaces (dev / QA / PR)",
+          "detail": "data-platform-nonprod: confidential-nonprod, internal-nonprod; synthetic/masked only",
+          "role": "platform",
+          "group": "uc-plane",
+          "provider": "databricks",
+          "summary": "Non-production workspaces in data-platform-nonprod (confidential-nonprod and internal-nonprod). Unbound from production catalogs — ISOLATED bindings deny prod reads even if a user holds an explicit SELECT grant.",
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/workspace/catalogs.tf",
+            "azure/examples/five-workspace-caf/foundation-root/confidential-nonprod.example.tfvars"
+          ],
+          "maturity": "ga"
+        },
+        {
+          "id": "uc-cat",
+          "label": "Confidential Unity Catalog catalogs",
+          "detail": "Bound ISOLATED; delta_sharing_scope = INTERNAL",
+          "role": "platform",
+          "group": "uc-plane",
+          "provider": "databricks",
+          "artifacts": [
+            "azure/workspace/catalogs.tf",
+            "azure/workspace/default_namespace.tf",
+            "azure/workspace/schemas.tf",
+            "azure/workspace/volumes.tf",
+            "azure/workspace/sharing.tf",
+            "azure/tf/modules/catalog/main.tf"
+          ],
+          "parts": [
+            {
+              "id": "cat-dom",
+              "label": "confidential_prod_<domain>",
+              "detail": "Medallion schemas inside; 1 catalog = 1 ADLS"
+            },
+            {
+              "id": "cat-bind",
+              "label": "ISOLATED binding",
+              "detail": "Denies even explicit grants from unbound workspaces"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Workspace-catalog binding",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/catalogs/binding",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "abac-pol",
+          "label": "ABAC & governed tags (Target)",
+          "detail": "Table-level GA; views & DENY Beta",
+          "role": "platform",
+          "group": "uc-plane",
+          "provider": "databricks",
+          "maturity": "open",
+          "links": [
+            {
+              "label": "ABAC in Unity Catalog",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/abac/",
+              "kind": "doc"
+            }
+          ],
+          "status": "unknown"
+        },
+        {
+          "id": "adls-iso",
+          "label": "Per-catalog ADLS Gen2",
+          "detail": "Access Connector ONLY holds Blob Data role",
+          "role": "store",
+          "group": "data-plane",
+          "provider": "azure",
+          "artifacts": [
+            "azure/foundation/catalog_storage.tf"
+          ]
+        },
+        {
+          "id": "kv-iso",
+          "label": "Key Vault (RSA-HSM)",
+          "detail": "Separate wrap/unwrap identity; kill switch",
+          "role": "external",
+          "group": "data-plane",
+          "provider": "azure",
+          "artifacts": [
+            "azure/foundation/key_vault.tf"
+          ]
+        },
+        {
+          "id": "audit-alert",
+          "label": "Audit & live alerts",
+          "detail": "system.access.audit -> SIEM + periodic audit review",
+          "role": "external",
+          "group": "data-plane",
+          "provider": "azure",
+          "artifacts": [
+            "azure/workspace/workspace_conf.tf",
+            "azure/workspace/system_billing.tf"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "admins--pim",
+          "from": "admins",
+          "to": "entra-aim",
+          "label": "PIM activate"
+        },
+        {
+          "id": "readers--entra",
+          "from": "readers",
+          "to": "entra-aim",
+          "label": "SSO"
+        },
+        {
+          "id": "ent--entra",
+          "from": "ent-src",
+          "to": "entra-aim",
+          "label": "sync entitlements",
+          "status": "unknown",
+          "maturity": "open"
+        },
+        {
+          "id": "entra--adminws",
+          "from": "entra-aim",
+          "to": "admin-ws",
+          "label": "admin groups"
+        },
+        {
+          "id": "auto--uc",
+          "from": "auto-sp",
+          "to": "uc-cat",
+          "label": "IaC grants"
+        },
+        {
+          "id": "owner--uc",
+          "from": "cat-owner",
+          "to": "uc-cat",
+          "label": "owns"
+        },
+        {
+          "id": "entra--abac",
+          "from": "entra-aim",
+          "to": "abac-pol",
+          "label": "group claims"
+        },
+        {
+          "id": "abac--uc",
+          "from": "abac-pol",
+          "to": "uc-cat",
+          "label": "row/col filters",
+          "kind": "data"
+        },
+        {
+          "id": "readers--prodws",
+          "from": "readers",
+          "to": "prod-ws",
+          "label": "entitled access",
+          "emphasis": "focus",
+          "kind": "data"
+        },
+        {
+          "id": "prodws--uc",
+          "from": "prod-ws",
+          "to": "uc-cat#cat-bind",
+          "label": "ISOLATED bound",
+          "emphasis": "focus",
+          "kind": "data"
+        },
+        {
+          "id": "nonprodws--uc-deny",
+          "from": "nonprod-ws",
+          "to": "uc-cat#cat-bind",
+          "label": "unbound prod read",
+          "kind": "forbidden"
+        },
+        {
+          "id": "uc--adls",
+          "from": "uc-cat#cat-dom",
+          "to": "adls-iso",
+          "label": "Access Connector",
+          "kind": "data"
+        },
+        {
+          "id": "kv--adls",
+          "from": "kv-iso",
+          "to": "adls-iso",
+          "label": "encrypts"
+        },
+        {
+          "id": "uc--audit",
+          "from": "uc-cat",
+          "to": "audit-alert",
+          "label": "audit + alerts"
+        },
+        {
+          "id": "adminws--uc-deny",
+          "from": "admin-ws",
+          "to": "uc-cat#cat-bind",
+          "label": "data read",
+          "kind": "forbidden"
+        },
+        {
+          "id": "admins--adls-deny",
+          "from": "admins",
+          "to": "adls-iso",
+          "label": "direct blob read",
+          "kind": "forbidden"
+        }
+      ],
+      "omissions": [
+        "Databricks personnel workspace access requires per-case, time-boxed enterprise approval.",
+        "Metastore-admin group is scoped strictly to the central governance automation principal (or unassigned after bootstrap)."
+      ]
+    }
+  },
+  "modules": []
+}

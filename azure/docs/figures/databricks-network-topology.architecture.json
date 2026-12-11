@@ -1,0 +1,551 @@
+{
+  "umf": "0.10.0",
+  "id": "visual:databricks-network-topology",
+  "vocabularies": {
+    "umf.visual": {
+      "version": "1.6.0"
+    }
+  },
+  "extensions": {
+    "umf.visual": {
+      "id": "databricks-network-topology",
+      "kind": "flow",
+      "form": "architecture",
+      "title": "Confidential & Governance (Isolated tier) network topology",
+      "question": "How are ingress, egress, classic compute, serverless compute and storage isolated in a Confidential or Governance workspace?",
+      "takeaway": "Each Confidential workspace (and the Governance admin workspace) runs in Databricks' Isolated tier with public access disabled and its own spoke VNet. Classic compute uses SCC and UDR-forced egress through the enterprise hub firewall; serverless compute uses NCC private endpoints and a deny-all egress network policy.",
+      "audience": "security",
+      "source": {
+        "path": "azure/docs/architecture.md"
+      },
+      "invariants": [
+        {
+          "id": "inv-no-public-ip",
+          "label": "No public IPs",
+          "value": "SCC + disable public access",
+          "detail": "Classic nodes have no public IPs; workspace UI/API is reachable only via front-end Private Link.",
+          "scope": [
+            "pe-sub",
+            "classic-sub",
+            "ctrl-plane"
+          ]
+        },
+        {
+          "id": "inv-egress-deny",
+          "label": "Deny-by-default egress",
+          "value": "Firewall UDR + Serverless policy",
+          "detail": "Classic egress is forced through Azure Firewall; serverless egress is blocked by a deny-all network policy with an explicit allowlist.",
+          "scope": [
+            "hub-fw",
+            "classic-sub",
+            "sls-plane",
+            "internet-blocked"
+          ]
+        },
+        {
+          "id": "inv-one-vnet",
+          "label": "One VNet per Isolated workspace",
+          "value": "Databricks Security Best Practices",
+          "detail": "Each Confidential workspace sits in its own isolated spoke VNet peered only to the enterprise hub.",
+          "scope": [
+            "classic-sub",
+            "pe-sub",
+            "hub-fw"
+          ]
+        }
+      ],
+      "flows": [
+        {
+          "id": "net-ingress",
+          "title": "User & operator ingress (Front-end Private Link)",
+          "goal": "Reach workspace UI/API and Databricks Apps privately from VDI or directly from compliant devices via Zero Trust Network Access.",
+          "steps": [
+            {
+              "id": "ni1",
+              "title": "Resolve private DNS (VDI or Zero Trust)",
+              "caption": "Enterprise DNS conditional forwarders (VDI) or the Zero Trust Private Access (Target) broker resolve workspace and browser-auth names to Private Link IPs.",
+              "focus": [
+                "corp-users",
+                "hub-dns",
+                "hub-ztna"
+              ]
+            },
+            {
+              "id": "ni2",
+              "title": "Route through Hub Firewall or Zero Trust to Private Link",
+              "caption": "VDI traffic crosses ExpressRoute/VPN and Hub Firewall; direct managed-device sessions traverse Zero Trust Private Access (Target) with Entra Conditional Access to the workspace UI/API and browser-auth Private Endpoints.",
+              "focus": [
+                "corp-users",
+                "hub-fw",
+                "hub-ztna",
+                "pe-sub",
+                "ctrl-plane"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "net-classic-egress",
+          "title": "Classic compute egress & Back-end Private Link",
+          "goal": "Zero direct internet egress; control-plane traffic stays on Azure backbone.",
+          "steps": [
+            {
+              "id": "nc1",
+              "title": "SCC over Back-end Private Link",
+              "caption": "VNet-injected host and container subnets initiate outbound-only SCC connections to the control plane relay via Private Link.",
+              "focus": [
+                "classic-sub",
+                "pe-sub",
+                "ctrl-plane"
+              ]
+            },
+            {
+              "id": "nc2",
+              "title": "UDR forces all spoke egress to Hub Firewall",
+              "caption": "Only allowlisted FQDNs (package mirror, approved SaaS/models) pass; direct internet egress is blocked.",
+              "focus": [
+                "classic-sub",
+                "hub-fw",
+                "internet-blocked"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "net-serverless",
+          "title": "Serverless compute (Apps, Lakebase, SQL, AI Gateway)",
+          "goal": "Serverless workloads reach enterprise ADLS privately and enforce deny-by-default egress.",
+          "steps": [
+            {
+              "id": "ns1",
+              "title": "NCC private endpoints to storage",
+              "caption": "Serverless compute reaches per-catalog ADLS Gen2 through auto-approved NCC private endpoint rules (shared keys and public access off).",
+              "focus": [
+                "sls-plane",
+                "adls-kv"
+              ]
+            },
+            {
+              "id": "ns2",
+              "title": "Deny-all egress network policy",
+              "caption": "Serverless egress allows only approved package/model hosts; app dependencies are vendored at build time.",
+              "focus": [
+                "sls-plane",
+                "internet-blocked"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "net-onprem",
+          "title": "On-premises SQL Server ingestion",
+          "goal": "Ingest On-prem SQL Server / ERP data privately without public exposure.",
+          "steps": [
+            {
+              "id": "no1",
+              "title": "Classic gateway inside spoke VNet",
+              "caption": "Classic VNet-injected compute reaches on-premises SQL Server over ExpressRoute/VPN through Azure Firewall (GA).",
+              "focus": [
+                "corp-src",
+                "hub-fw",
+                "classic-sub"
+              ]
+            },
+            {
+              "id": "no2",
+              "title": "Serverless private network gateway (Beta)",
+              "caption": "Optional serverless-to-VNet private network gateway is Beta (Sep 2026); classic remains the GA path.",
+              "focus": [
+                "sls-plane",
+                "hub-fw",
+                "corp-src"
+              ]
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "corp",
+          "label": "Enterprise on-premises network",
+          "role": "zone",
+          "tier": 1
+        },
+        {
+          "id": "hub",
+          "label": "Enterprise Azure Hub VNet (shared connectivity)",
+          "role": "zone",
+          "tier": 2
+        },
+        {
+          "id": "spoke",
+          "label": "Customer Azure Spoke VNet (1 per Confidential workspace)",
+          "role": "zone",
+          "tier": 3
+        },
+        {
+          "id": "dbx-planes",
+          "label": "Databricks-managed subscription & planes",
+          "role": "zone",
+          "tier": 3
+        },
+        {
+          "id": "egress-audit",
+          "label": "Customer storage, keys & audit (Azure)",
+          "role": "zone",
+          "tier": 4
+        },
+        {
+          "id": "blocked",
+          "label": "Blocked paths",
+          "role": "zone",
+          "tier": 4
+        }
+      ],
+      "nodes": [
+        {
+          "id": "corp-users",
+          "label": "Users & operators",
+          "detail": "VDI / PAWs, Zero Trust devices, VNet CI runners",
+          "role": "actor",
+          "group": "corp",
+          "provider": "user",
+          "summary": "Supports two private ingress paths: traditional VDI over enterprise WAN and direct browser/API access from Intune/Entra-compliant devices via Zero Trust Network Access (ZTNA)."
+        },
+        {
+          "id": "corp-src",
+          "label": "On-prem SQL Server & shares",
+          "detail": "Data Pipelines, ERP, file shares",
+          "role": "external",
+          "group": "corp",
+          "provider": "external"
+        },
+        {
+          "id": "hub-fw",
+          "label": "Azure Firewall & ExpressRoute",
+          "detail": "UDR egress, FQDN allowlist, site-to-site VPN",
+          "role": "external",
+          "group": "hub",
+          "provider": "azure",
+          "summary": "All spoke egress routes here via UDR; enterprise package mirror and approved SaaS/model FQDNs are allowlisted.",
+          "artifacts": [
+            "azure/tf/modules/hub/firewall.tf",
+            "azure/tf/modules/hub/main.tf"
+          ]
+        },
+        {
+          "id": "hub-ztna",
+          "label": "Zero Trust Private Access (Target)",
+          "detail": "Entra Private Access / ZTNA connector + Conditional Access",
+          "role": "external",
+          "group": "hub",
+          "provider": "azure",
+          "summary": "Direct Zero Trust Network Access (ZTNA) path for compliant managed devices without VDI or legacy VPN. Enforces Entra ID Conditional Access, MFA, and device posture, brokering private sessions directly to workspace Private Endpoints.",
+          "links": [
+            {
+              "label": "Microsoft Entra Private Access",
+              "href": "https://learn.microsoft.com/en-us/entra/global-secure-access/concept-private-access",
+              "kind": "doc"
+            }
+          ],
+          "status": "unknown",
+          "maturity": "open"
+        },
+        {
+          "id": "hub-dns",
+          "label": "Private DNS & forwarders",
+          "detail": "workspace, browser-auth, dfs, blob, kv zones",
+          "role": "external",
+          "group": "hub",
+          "provider": "azure",
+          "summary": "Linked to every spoke VNet and reachable from enterprise DNS and Zero Trust connectors so both VDI and direct ZTNA sessions resolve Private Endpoints.",
+          "artifacts": [
+            "azure/tf/modules/hub/main.tf"
+          ]
+        },
+        {
+          "id": "classic-sub",
+          "label": "Classic compute subnets",
+          "detail": "Delegated host + container subnets, SCC, hardened NSG",
+          "role": "platform",
+          "group": "spoke",
+          "provider": "databricks",
+          "artifacts": [
+            "azure/tf/modules/virtual_network/main.tf",
+            "azure/tf/modules/workspace/main.tf"
+          ],
+          "parts": [
+            {
+              "id": "sub-host",
+              "label": "Host + container subnets",
+              "detail": "No public IP; NSG hardened (Public Preview)",
+              "maturity": "public-preview"
+            },
+            {
+              "id": "sub-cdc",
+              "label": "Classic workloads",
+              "detail": "SQL Server CDC gateway, classic Spark",
+              "maturity": "ga"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Secure cluster connectivity",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/network/classic/secure-cluster-connectivity",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "pe-sub",
+          "label": "Private-endpoint subnet",
+          "detail": "Workspace UI/API, browser-auth, dfs, blob, Key Vault",
+          "role": "external",
+          "group": "spoke",
+          "provider": "azure",
+          "artifacts": [
+            "azure/tf/modules/self-approving-pe/main.tf",
+            "azure/tf/modules/workspace/backend_privatelink.tf"
+          ],
+          "parts": [
+            {
+              "id": "pe-fe",
+              "label": "Front-end & browser-auth Private Link",
+              "detail": "Public network access disabled"
+            },
+            {
+              "id": "pe-be",
+              "label": "Back-end Secure Cluster Connectivity Private Link",
+              "detail": "Control-plane traffic on Azure backbone"
+            }
+          ],
+          "maturity": "ga"
+        },
+        {
+          "id": "adls-kv",
+          "label": "ADLS Gen2 & Key Vault HSM",
+          "detail": "Per-catalog storage + RSA-HSM CMK + NSP",
+          "role": "store",
+          "group": "egress-audit",
+          "provider": "azure",
+          "artifacts": [
+            "azure/foundation/catalog_storage.tf",
+            "azure/foundation/key_vault.tf"
+          ],
+          "parts": [
+            {
+              "id": "st-adls",
+              "label": "ADLS Gen2 (per catalog)",
+              "detail": "Shared keys off, public access off, ZRS/GZRS"
+            },
+            {
+              "id": "st-kv",
+              "label": "Premium Key Vault",
+              "detail": "RSA-HSM 4096 keys, purge protection"
+            }
+          ]
+        },
+        {
+          "id": "ctrl-plane",
+          "label": "Databricks Control Plane",
+          "detail": "UI, REST API, Unity Catalog, SCC relay",
+          "role": "platform",
+          "group": "dbx-planes",
+          "provider": "databricks",
+          "parts": [
+            {
+              "id": "cp-ws",
+              "label": "Workspace control plane",
+              "detail": "Private Link + context-based ingress 2nd layer",
+              "maturity": "ga"
+            },
+            {
+              "id": "cp-acct",
+              "label": "Account console",
+              "detail": "general_access Private Link is Beta; IP + Conditional Access gated",
+              "status": "unknown",
+              "maturity": "beta"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Account Private Link (Beta)",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/front-end-private-connect-account",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sls-plane",
+          "label": "Serverless Compute Plane",
+          "detail": "Apps, Lakebase, SQL, AI Gateway, NCC",
+          "role": "platform",
+          "group": "dbx-planes",
+          "provider": "databricks",
+          "artifacts": [
+            "azure/foundation/network.tf",
+            "azure/foundation/workspace.tf"
+          ],
+          "parts": [
+            {
+              "id": "sls-wl",
+              "label": "Serverless-first workloads",
+              "detail": "Web App, Lakebase, AI Gateway, Jobs",
+              "maturity": "ga"
+            },
+            {
+              "id": "sls-ncc",
+              "label": "NCC + deny-all egress policy",
+              "detail": "Private endpoints to ADLS; private net gw Beta",
+              "status": "unknown",
+              "maturity": "beta"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Serverless network policies",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/network/serverless-network-security/manage-network-policies",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "siem",
+          "label": "Log Analytics -> Enterprise SIEM",
+          "detail": "Firewall flows, diagnostics, audit tables",
+          "role": "external",
+          "group": "egress-audit",
+          "provider": "azure",
+          "artifacts": [
+            "azure/foundation/workspace.tf"
+          ]
+        },
+        {
+          "id": "internet-blocked",
+          "label": "Public internet (direct)",
+          "detail": "Blocked for ingress and unallowlisted egress",
+          "role": "external",
+          "group": "blocked",
+          "provider": "external"
+        }
+      ],
+      "edges": [
+        {
+          "id": "users--dns",
+          "from": "corp-users",
+          "to": "hub-dns",
+          "label": "resolve"
+        },
+        {
+          "id": "users--fw",
+          "from": "corp-users",
+          "to": "hub-fw",
+          "label": "VDI / VPN",
+          "emphasis": "focus"
+        },
+        {
+          "id": "users--ztna",
+          "from": "corp-users",
+          "to": "hub-ztna",
+          "label": "Zero Trust direct",
+          "emphasis": "focus"
+        },
+        {
+          "id": "ztna--pe",
+          "from": "hub-ztna",
+          "to": "pe-sub",
+          "label": "ZTNA Private Link",
+          "emphasis": "focus"
+        },
+        {
+          "id": "src--fw",
+          "from": "corp-src",
+          "to": "hub-fw",
+          "label": "ExpressRoute"
+        },
+        {
+          "id": "fw--pe",
+          "from": "hub-fw",
+          "to": "pe-sub",
+          "label": "inbound Private Link",
+          "emphasis": "focus"
+        },
+        {
+          "id": "classic--fw",
+          "from": "classic-sub",
+          "to": "hub-fw",
+          "label": "UDR egress"
+        },
+        {
+          "id": "classic--pe",
+          "from": "classic-sub",
+          "to": "pe-sub#pe-be",
+          "label": "SCC relay"
+        },
+        {
+          "id": "pe--ctrl",
+          "from": "pe-sub",
+          "to": "ctrl-plane#cp-ws",
+          "label": "Front-end & back-end Private Link",
+          "emphasis": "focus"
+        },
+        {
+          "id": "classic--adls",
+          "from": "classic-sub",
+          "to": "adls-kv#st-adls",
+          "label": "private endpoint",
+          "kind": "data"
+        },
+        {
+          "id": "sls--adls",
+          "from": "sls-plane",
+          "to": "adls-kv#st-adls",
+          "label": "NCC private EP",
+          "kind": "data"
+        },
+        {
+          "id": "sls--fw",
+          "from": "sls-plane",
+          "to": "hub-fw",
+          "label": "private net gw (Beta)",
+          "status": "unknown",
+          "maturity": "beta"
+        },
+        {
+          "id": "ctrl--siem",
+          "from": "ctrl-plane",
+          "to": "siem",
+          "label": "audit logs"
+        },
+        {
+          "id": "fw--siem",
+          "from": "hub-fw",
+          "to": "siem",
+          "label": "flow logs"
+        },
+        {
+          "id": "classic--inet",
+          "from": "classic-sub",
+          "to": "internet-blocked",
+          "label": "direct egress",
+          "kind": "forbidden"
+        },
+        {
+          "id": "sls--inet",
+          "from": "sls-plane",
+          "to": "internet-blocked",
+          "label": "unallowlisted",
+          "kind": "forbidden"
+        }
+      ],
+      "omissions": [
+        "NSG subnet-scoped hardening is Public Preview (June 2026); serverless private network gateway and account-console Private Link are Beta.",
+        "Internal workspaces (internal-nonprod, internal-prod) use Databricks' Hardened tier (context-based ingress + egress allowlist) on non-regulated confidential data only."
+      ]
+    }
+  },
+  "modules": []
+}

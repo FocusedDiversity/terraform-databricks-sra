@@ -1,0 +1,708 @@
+{
+  "umf": "0.10.0",
+  "id": "visual:azure-databricks-sku-topology",
+  "vocabularies": {
+    "umf.visual": {
+      "version": "1.6.0"
+    }
+  },
+  "extensions": {
+    "umf.visual": {
+      "id": "azure-databricks-sku-topology",
+      "kind": "flow",
+      "form": "architecture",
+      "title": "Azure & Databricks SKU-level resource topology (CAF-aligned)",
+      "question": "Which exact Azure resource SKUs, Databricks tiers, and compute families run in each Azure CAF subscription, and which deployment sizing remain open?",
+      "takeaway": "Structured across five Azure CAF subscriptions under Platform (connectivity, management) and Landing Zones / Corp (dedicated data-management Data Management Landing Zone for Governance, data-platform-nonprod, data-platform-prod). Placing the admin workspace in data-management isolates the control plane from non-prod contributors; placing Azure OpenAI / Foundry in data-platform-prod aligns with CAF AI landing zones. Region and CU/DBU volumes remain open.",
+      "audience": "architect",
+      "source": {
+        "path": "azure/docs/architecture.md"
+      },
+      "invariants": [
+        {
+          "id": "sku-inv-caf-dmlz",
+          "label": "Governance in its own Data Management Landing Zone",
+          "value": "data-management (Isolated, PIM-only)",
+          "detail": "Following Azure CAF cloud-scale analytics, the admin workspace, its spoke VNet & Private Endpoints, HSM keys sit in a dedicated data-management subscription isolated from non-prod and prod workload contributors.",
+          "scope": [
+            "sku-gov-ws",
+            "sku-gov-sec"
+          ]
+        },
+        {
+          "id": "sku-inv-dbx-tier",
+          "label": "Databricks workspace SKU",
+          "value": "Premium + Compliance Security Profile + ESM in prod",
+          "detail": "All workspaces use Azure Databricks Premium (required for Unity Catalog, Private Link, and CMK). Compliance Security Profile and Enhanced Security Monitoring enable on confidential-prod only.",
+          "scope": [
+            "sku-gov-ws",
+            "sku-np-ws",
+            "sku-p-ws"
+          ]
+        },
+        {
+          "id": "sku-inv-sizing",
+          "label": "Open deployment sizing",
+          "value": "Region & Volumes",
+          "detail": "Final Azure region, ZRS vs. GZRS redundancy, Lakebase HA CU min/max range, and PTU vs. Standard Foundry capacity depend on target region and workload volume.",
+          "scope": [
+            "sku-p-compute",
+            "sku-p-data"
+          ]
+        }
+      ],
+      "flows": [
+        {
+          "id": "flow-caf-platform",
+          "title": "1. CAF Platform & Governance (Data Management Landing Zone) SKUs",
+          "goal": "Trace Platform networking/observability and the isolated Governance (data-management) control plane.",
+          "steps": [
+            {
+              "id": "s1",
+              "title": "Platform: connectivity & management",
+              "caption": "connectivity owns ExpressRoute/VPN Gateways (ErGw2AZ/VpnGw2AZ), Azure Firewall (Standard/Premium), and Private DNS. management owns Entra ID P2, Log Analytics, SIEM forwarding, and Management Group Azure Policy.",
+              "focus": [
+                "sku-er",
+                "sku-fw",
+                "sku-obs"
+              ]
+            },
+            {
+              "id": "s2",
+              "title": "Corp Data Management Landing Zone: data-management (Governance)",
+              "caption": "Dedicated highest-security subscription holding the Isolated Private Link only admin workspace (Unity Catalog APIs, SAT scans), dedicated spoke VNet, Key Vault Premium HSM.",
+              "focus": [
+                "sku-gov-ws",
+                "sku-gov-sec"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "flow-prod-compute-skus",
+          "title": "2. Production Corp Data Landing Zone & AI SKUs",
+          "goal": "See exact workspace, VM, serverless, Azure OpenAI / Foundry, and storage SKUs inside data-platform-prod.",
+          "steps": [
+            {
+              "id": "p1",
+              "title": "Databricks Premium + Compliance Security Profile + ESM & Spoke VNet",
+              "caption": "confidential-prod runs Azure Databricks Premium with Compliance Security Profile and ESM inside a dedicated spoke VNet with front-end/back-end Private Link and Azure NSP.",
+              "focus": [
+                "sku-p-ws",
+                "sku-p-net"
+              ]
+            },
+            {
+              "id": "p2",
+              "title": "Hybrid classic VM, serverless & Azure OpenAI / Foundry",
+              "caption": "Pinned Standard_D8ds_v5 / E8ds_v5 classic VMs run Lakeflow Connect SQL Server CDC; serverless SKUs power Web Apps (2x Medium/Large), SQL, Jobs, and Unity Catalog AI Gateway calling Azure OpenAI / Foundry (Standard/PTU) via NCC private endpoint.",
+              "focus": [
+                "sku-p-compute",
+                "sku-p-data"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "flow-open-sizing",
+          "title": "3. Open sizing & cost levers",
+          "goal": "Highlight every SKU parameter sized per target region and workload volume.",
+          "steps": [
+            {
+              "id": "o1",
+              "title": "Non-prod cost controls",
+              "caption": "data-platform-nonprod uses ZRS storage, smaller D4ds_v5 classic VMs, scale-to-zero Lakebase branches, and idle-stopped apps, with zero control-plane governance resources.",
+              "focus": [
+                "sku-np-ws",
+                "sku-np-data"
+              ]
+            },
+            {
+              "id": "o2",
+              "title": "Production sizing gates",
+              "caption": "Confirm Azure Firewall Standard vs. Premium, ZRS vs. GZRS residency, Foundry Standard vs. PTU, and Lakebase HA CU bounds based on target region and workload volume.",
+              "focus": [
+                "sku-fw",
+                "sku-p-compute",
+                "sku-p-data"
+              ]
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "sub-conn",
+          "label": "CAF Platform: connectivity & management (Hub Network, DNS, Policy & SIEM)",
+          "role": "zone",
+          "tier": 1,
+          "order": "preserve"
+        },
+        {
+          "id": "sub-gov",
+          "label": "CAF Corp Data Management Landing Zone: data-management (Dedicated Governance Control Plane — Highest Security Regime)",
+          "role": "zone",
+          "tier": 2,
+          "order": "preserve"
+        },
+        {
+          "id": "sub-nonprod",
+          "label": "CAF Corp Data Landing Zone: data-platform-nonprod (Internal & Confidential Non-Prod Workloads)",
+          "role": "zone",
+          "tier": 3,
+          "order": "preserve"
+        },
+        {
+          "id": "sub-prod",
+          "label": "CAF Corp Data Landing Zone: data-platform-prod (Confidential & Internal Production + Azure OpenAI / Foundry)",
+          "role": "zone",
+          "tier": 4,
+          "order": "preserve"
+        }
+      ],
+      "nodes": [
+        {
+          "id": "sku-er",
+          "label": "ExpressRoute, VPN & Zero Trust",
+          "detail": "connectivity: ErGw2AZ / VpnGw2AZ + Entra Private Access",
+          "role": "external",
+          "group": "sub-conn",
+          "provider": "azure",
+          "maturity": "ga",
+          "drilldown": "databricks-network-topology",
+          "summary": "Dual private ingress into the CAF Connectivity Hub VNet: private WAN (ExpressRoute/VPN) for VDI and on-premises SQL Servers, plus Zero Trust Private Access (Target) (Entra Private Access / ZTNA connector) for direct compliant-device access without VDI.",
+          "parts": [
+            {
+              "id": "er-gw",
+              "label": "Microsoft.Network/virtualNetworkGateways",
+              "detail": "ErGw2AZ (ExpressRoute) or VpnGw2AZ (S2S VPN)"
+            },
+            {
+              "id": "ztna-conn",
+              "label": "Zero Trust Private Access (Target) Connector",
+              "detail": "Microsoft Entra Private Access (Global Secure Access) or enterprise ZTNA"
+            },
+            {
+              "id": "hub-vnet",
+              "label": "Microsoft.Network/virtualNetworks",
+              "detail": "Enterprise Hub VNet (existing landing zone)"
+            }
+          ],
+          "links": [
+            {
+              "label": "Azure CAF: Network topology & connectivity",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-area/network-topology-and-connectivity",
+              "kind": "doc"
+            },
+            {
+              "label": "Microsoft Entra Private Access",
+              "href": "https://learn.microsoft.com/en-us/entra/global-secure-access/concept-private-access",
+              "kind": "doc"
+            },
+            {
+              "label": "ExpressRoute Gateway SKUs",
+              "href": "https://learn.microsoft.com/en-us/azure/expressroute/expressroute-about-virtual-network-gateways",
+              "kind": "doc"
+            }
+          ],
+          "artifacts": [
+            "azure/tf/modules/hub/main.tf"
+          ]
+        },
+        {
+          "id": "sku-fw",
+          "label": "Azure Firewall & Private DNS",
+          "detail": "connectivity: Standard/Premium Firewall + DNS Resolver",
+          "role": "platform",
+          "group": "sub-conn",
+          "provider": "azure",
+          "maturity": "ga",
+          "drilldown": "databricks-network-topology",
+          "summary": "Centralized egress firewall for classic Databricks spoke UDRs (FQDN allowlist + private package mirror) and 5 centralized Private DNS Zones with Azure DNS Private Resolver.",
+          "parts": [
+            {
+              "id": "azfw",
+              "label": "Microsoft.Network/azureFirewalls",
+              "detail": "Standard (FQDN rules) or Premium (IDPS/TLS)"
+            },
+            {
+              "id": "pdns",
+              "label": "Private DNS Zones & Resolver",
+              "detail": "azuredatabricks, dfs, blob, vaultcore, cognitiveservices"
+            }
+          ],
+          "artifacts": [
+            "azure/tf/modules/hub/firewall.tf",
+            "azure/tf/modules/hub/main.tf"
+          ],
+          "links": [
+            {
+              "label": "Azure Firewall SKUs",
+              "href": "https://learn.microsoft.com/en-us/azure/firewall/choose-firewall-sku",
+              "kind": "doc"
+            },
+            {
+              "label": "Azure DNS Private Resolver",
+              "href": "https://learn.microsoft.com/en-us/azure/dns/dns-private-resolver-overview",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-obs",
+          "label": "Entra ID P2, Policy & Log Analytics",
+          "detail": "management: PIM, MG Policy & PerGB2018 → SIEM",
+          "role": "platform",
+          "group": "sub-conn",
+          "provider": "azure",
+          "maturity": "ga",
+          "drilldown": "databricks-governance-isolation",
+          "summary": "CAF Platform Management subscription: Entra ID P2 (PIM/AIM/OIDC), Management Group Azure Policy (allowed regions, SKUs, DeployIfNotExists diagnostics), and centralized Log Analytics forwarding to the enterprise's SIEM.",
+          "parts": [
+            {
+              "id": "entra-p2",
+              "label": "Entra ID P2 & MG Azure Policy",
+              "detail": "PIM-eligible admins, AIM sync, DeployIfNotExists logs"
+            },
+            {
+              "id": "law",
+              "label": "Microsoft.OperationalInsights/workspaces",
+              "detail": "PerGB2018 / Commitment Tier → enterprise SIEM"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/foundation/key_vault.tf"
+          ],
+          "links": [
+            {
+              "label": "Azure CAF: Landing zone overview",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/",
+              "kind": "doc"
+            },
+            {
+              "label": "Azure CAF: Management groups & subscriptions",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-area/resource-org-management-groups",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-gov-ws",
+          "label": "Governance Control Plane (admin)",
+          "detail": "data-management: Premium (Isolated, Private Link only)",
+          "role": "platform",
+          "group": "sub-gov",
+          "provider": "databricks",
+          "maturity": "ga",
+          "drilldown": "databricks-governance-isolation",
+          "summary": "Dedicated Governance workspace in its own CAF Data Management Landing Zone subscription—isolated from both non-prod and prod workload contributors. Runs Unity Catalog APIs, Databricks Security Analysis Tool (SAT), and audit queries with zero data workloads.",
+          "parts": [
+            {
+              "id": "ws-admin",
+              "label": "Microsoft.Databricks/workspaces (admin)",
+              "detail": "Premium SKU, Isolated tier, public access disabled"
+            },
+            {
+              "id": "gov-uc",
+              "label": "Unity Catalog Metastore & SAT",
+              "detail": "Metastore governance API, SAT scans, audit/billing"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/tf/modules/serverless_workspace/main.tf",
+            "azure/tf/modules/sat/main.tf"
+          ],
+          "links": [
+            {
+              "label": "Azure CAF: Data management landing zone",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/scenarios/cloud-scale-analytics/architectures/data-management-landing-zone",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-gov-sec",
+          "label": "Governance Network & Key Vault HSM",
+          "detail": "data-management: Dedicated Spoke VNet & Key Vault HSM",
+          "role": "store",
+          "group": "sub-gov",
+          "provider": "azure",
+          "maturity": "ga",
+          "summary": "Strictest-regime Azure foundation for the Data Management Landing Zone: dedicated spoke VNet with front-end and back-end Private Endpoints, Premium Key Vault (RSA-HSM 4096), and PIM-only Azure RBAC.",
+          "parts": [
+            {
+              "id": "gov-vnet",
+              "label": "Dedicated Spoke VNet & Private Endpoints",
+              "detail": "Front-end & back-end Private Link, zero standing Azure Contributors"
+            },
+            {
+              "id": "gov-kv",
+              "label": "Microsoft.KeyVault/vaults (Premium HSM)",
+              "detail": "RSA-HSM 4096 CMKs, purge protection, auto-rotation"
+            }
+          ],
+          "artifacts": [
+            "azure/tf/modules/virtual_network/main.tf",
+            "azure/foundation/key_vault.tf"
+          ],
+          "links": [
+            {
+              "label": "Azure CAF: Data management landing zone",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/scenarios/cloud-scale-analytics/architectures/data-management-landing-zone",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-np-ws",
+          "label": "Non-Prod Databricks Workspaces",
+          "detail": "data-platform-nonprod: Premium (Internal & Conf)",
+          "role": "platform",
+          "group": "sub-nonprod",
+          "provider": "databricks",
+          "maturity": "ga",
+          "drilldown": "databricks-recommended-architecture",
+          "summary": "Two workload Premium workspaces in data-platform-nonprod (zero governance control-plane resources): Hardened internal-nonprod and Isolated confidential-nonprod.",
+          "parts": [
+            {
+              "id": "ws-int-np",
+              "label": "internal-nonprod (Hardened)",
+              "detail": "Premium SKU, serverless, context-based ingress"
+            },
+            {
+              "id": "ws-conf-np",
+              "label": "confidential-nonprod (Isolated)",
+              "detail": "Premium SKU, classic VNet + serverless, masked data"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/examples/five-workspace-caf/foundation-root/confidential-nonprod.example.tfvars"
+          ],
+          "links": [
+            {
+              "label": "Azure CAF: Data landing zone",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/scenarios/cloud-scale-analytics/architectures/data-landing-zone",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-np-net",
+          "label": "Non-Prod Spoke VNet & Private Link",
+          "detail": "1 Spoke VNet + Private Endpoints + NCC + NSG",
+          "role": "platform",
+          "group": "sub-nonprod",
+          "provider": "azure",
+          "maturity": "ga",
+          "summary": "Dedicated spoke VNet for confidential-nonprod with front-end/back-end Private Endpoints, subnet-scoped NSG hardening (Public Preview), and Serverless NCC.",
+          "parts": [
+            {
+              "id": "np-vnet",
+              "label": "Microsoft.Network/virtualNetworks",
+              "detail": "1 spoke VNet (/22), host + container + Private Endpoint subnets"
+            },
+            {
+              "id": "np-pe",
+              "label": "Microsoft.Network/privateEndpoints",
+              "detail": "Workspace UI/API, browser-auth, ADLS, Key Vault"
+            }
+          ],
+          "artifacts": [
+            "azure/tf/modules/virtual_network/main.tf",
+            "azure/foundation/network.tf"
+          ]
+        },
+        {
+          "id": "sku-np-data",
+          "label": "Non-Prod Storage, HSM & Compute",
+          "detail": "StorageV2 ZRS, Key Vault Premium, D4ds_v5",
+          "role": "store",
+          "group": "sub-nonprod",
+          "provider": "azure",
+          "maturity": "ga",
+          "summary": "Cost-controlled non-prod data and compute SKUs: ZRS ADLS Gen2, Premium Key Vault HSM, small classic VMs for CDC rehearsal, and scale-to-zero Lakebase branches.",
+          "parts": [
+            {
+              "id": "np-adls",
+              "label": "Microsoft.Storage/storageAccounts",
+              "detail": "StorageV2, Standard_ZRS, hierarchical namespace on, public access off"
+            },
+            {
+              "id": "np-kv",
+              "label": "Microsoft.KeyVault/vaults",
+              "detail": "Premium SKU (RSA-HSM 4096), purge protection on"
+            },
+            {
+              "id": "np-vm",
+              "label": "Classic VMs & Lakebase Non-Prod",
+              "detail": "Standard_D4ds_v5 (CDC test); Lakebase scale-to-zero"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/catalog_storage.tf",
+            "azure/foundation/key_vault.tf"
+          ]
+        },
+        {
+          "id": "sku-p-ws",
+          "label": "Production Databricks Workspaces",
+          "detail": "Premium + Compliance Security Profile (ESM)",
+          "role": "platform",
+          "group": "sub-prod",
+          "provider": "databricks",
+          "maturity": "ga",
+          "drilldown": "databricks-recommended-architecture",
+          "summary": "confidential-prod runs Azure Databricks Premium with Compliance Security Profile and Enhanced Security Monitoring enabled before data lands. internal-prod stands up when needed.",
+          "parts": [
+            {
+              "id": "ws-conf-p",
+              "label": "confidential-prod (Isolated)",
+              "detail": "Premium + Compliance Security Profile + ESM, classic VNet + serverless"
+            },
+            {
+              "id": "ws-int-p",
+              "label": "internal-prod (Hardened, optional)",
+              "detail": "Premium SKU, non-regulated internal tools, stood up on demand"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/tf/modules/workspace/main.tf",
+            "azure/foundation/gateway.tf",
+            "azure/workspace/modules/ai_gateway/main.tf"
+          ],
+          "links": [
+            {
+              "label": "Compliance Security Profile",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/privacy/security-profile",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-p-net",
+          "label": "Production Spoke VNet, Private Link & NSP",
+          "detail": "Dedicated Spoke + Private Endpoints + Azure NSP",
+          "role": "platform",
+          "group": "sub-prod",
+          "provider": "azure",
+          "maturity": "ga",
+          "drilldown": "databricks-network-topology",
+          "summary": "Isolated spoke VNet with public network access disabled, front-end/back-end/browser-auth Private Endpoints, VNet encryption, and Azure Network Security Perimeter for Zerobus inference storage.",
+          "parts": [
+            {
+              "id": "p-vnet",
+              "label": "Microsoft.Network/virtualNetworks",
+              "detail": "Dedicated /22 spoke, VNet encryption, NSG hardening"
+            },
+            {
+              "id": "p-pe",
+              "label": "Microsoft.Network/privateEndpoints",
+              "detail": "Front-end & back-end Private Link, ADLS, Key Vault, Foundry, App Blob Storage"
+            },
+            {
+              "id": "p-nsp",
+              "label": "Microsoft.Network/networkSecurityPerimeters",
+              "detail": "Transition/Learning mode perimeter for Zerobus storage"
+            }
+          ],
+          "artifacts": [
+            "azure/tf/modules/virtual_network/main.tf",
+            "azure/foundation/network.tf",
+            "azure/foundation/modules/storage_perimeter/main.tf"
+          ],
+          "links": [
+            {
+              "label": "Azure Network Security Perimeter",
+              "href": "https://learn.microsoft.com/en-us/azure/private-link/network-security-perimeter-concepts",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-p-compute",
+          "label": "Production Compute & Azure OpenAI / Foundry",
+          "detail": "Apps/SQL/Jobs + D/E v5 VMs + Foundry (Standard/PTU)",
+          "role": "platform",
+          "group": "sub-prod",
+          "provider": "databricks",
+          "maturity": "open",
+          "drilldown": "databricks-recommended-architecture",
+          "summary": "Hybrid production compute inside confidential-prod plus Azure OpenAI / Foundry (CAF AI workload landing zone placement, zero data retention, NCC private endpoint in Public Preview). Final DBU/VM/PTU sizing depends on workload volume.",
+          "parts": [
+            {
+              "id": "p-apps",
+              "label": "Databricks Apps (Serverless)",
+              "detail": "Medium/Large compute, 2 instances (Web Apps)"
+            },
+            {
+              "id": "p-classic",
+              "label": "Classic VNet VMs (Pinned Policies)",
+              "detail": "Standard_D8ds_v5 / E8ds_v5 (SQL Server CDC)"
+            },
+            {
+              "id": "p-foundry",
+              "label": "Azure OpenAI / Foundry (Microsoft.CognitiveServices)",
+              "detail": "Standard PAYG or PTU ; NCC Private Endpoint (Public Preview)"
+            }
+          ],
+          "artifacts": [
+            "azure/workspace/lakebase.tf",
+            "azure/workspace/catalogs.tf",
+            "azure/foundation/gateway.tf"
+          ],
+          "links": [
+            {
+              "label": "Azure CAF: Prepare an AI landing zone",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/scenarios/ai/ready",
+              "kind": "doc"
+            },
+            {
+              "label": "Baseline Azure OpenAI / Foundry landing zone",
+              "href": "https://learn.microsoft.com/en-us/azure/architecture/ai-ml/architecture/baseline-microsoft-foundry-landing-zone",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "sku-p-data",
+          "label": "Production Storage, HSM & Lakebase HA",
+          "detail": "StorageV2 ZRS/GZRS, Key Vault HSM, Lakebase HA",
+          "role": "store",
+          "group": "sub-prod",
+          "provider": "azure",
+          "maturity": "open",
+          "drilldown": "databricks-recommended-architecture",
+          "summary": "One ADLS Gen2 account per catalog with 30-day soft delete (add immutability policy per compliance needs), Premium Key Vault RSA-HSM 4096 keys, and Lakebase (single-compute scale-to-zero in lakebase.tf; HA is Target) (sized per workload).",
+          "parts": [
+            {
+              "id": "p-adls",
+              "label": "Microsoft.Storage/storageAccounts",
+              "detail": "StorageV2, Standard_ZRS or GZRS, 1 per catalog"
+            },
+            {
+              "id": "p-kv",
+              "label": "Microsoft.KeyVault/vaults",
+              "detail": "Premium SKU (RSA-HSM 4096, 2 HSM CMKs (managed services + catalog storage))"
+            },
+            {
+              "id": "p-lb",
+              "label": "Databricks Lakebase (scale-to-zero; HA Target)",
+              "detail": "PostgreSQL 18, >1 compute across AZs, suspension off"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/catalog_storage.tf",
+            "azure/foundation/key_vault.tf",
+            "azure/workspace/lakebase.tf",
+            "azure/workspace/main.tf"
+          ],
+          "links": [
+            {
+              "label": "ADLS Gen2 redundancy options",
+              "href": "https://learn.microsoft.com/en-us/azure/storage/common/storage-redundancy",
+              "kind": "doc"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "e1",
+          "from": "sku-er",
+          "to": "sku-fw",
+          "label": "VDI WAN & Zero Trust ingress"
+        },
+        {
+          "id": "e2",
+          "from": "sku-fw",
+          "to": "sku-gov-sec",
+          "label": "Hub peering & Private DNS"
+        },
+        {
+          "id": "e3",
+          "from": "sku-fw",
+          "to": "sku-np-net",
+          "label": "Peered spoke / UDR egress"
+        },
+        {
+          "id": "e4",
+          "from": "sku-fw",
+          "to": "sku-p-net",
+          "label": "Peered spoke / UDR egress"
+        },
+        {
+          "id": "e5",
+          "from": "sku-gov-sec",
+          "to": "sku-gov-ws",
+          "label": "Private Link only + HSM"
+        },
+        {
+          "id": "e6",
+          "from": "sku-gov-ws",
+          "to": "sku-np-ws",
+          "label": "Unity Catalog metastore & SAT governance"
+        },
+        {
+          "id": "e7",
+          "from": "sku-gov-ws",
+          "to": "sku-p-ws",
+          "label": "Unity Catalog metastore & SAT governance"
+        },
+        {
+          "id": "e8",
+          "from": "sku-np-net",
+          "to": "sku-np-ws",
+          "label": "Front-end & back-end Private Link"
+        },
+        {
+          "id": "e9",
+          "from": "sku-np-ws",
+          "to": "sku-np-data",
+          "label": "Unity Catalog Access Connector & CMK",
+          "kind": "data"
+        },
+        {
+          "id": "e10",
+          "from": "sku-p-net",
+          "to": "sku-p-ws",
+          "label": "Private Link only (public off)"
+        },
+        {
+          "id": "e11",
+          "from": "sku-p-ws",
+          "to": "sku-p-compute",
+          "label": "Apps, CDC VMs, Foundry & Gateway"
+        },
+        {
+          "id": "e12",
+          "from": "sku-p-compute",
+          "to": "sku-p-data",
+          "label": "Delta, Volumes & Lakebase HA",
+          "kind": "data"
+        },
+        {
+          "id": "e13",
+          "from": "sku-gov-ws",
+          "to": "sku-obs",
+          "label": "Audit, SAT & Policy → SIEM"
+        },
+        {
+          "id": "e14",
+          "from": "sku-p-ws",
+          "to": "sku-obs",
+          "label": "Diagnostics & audit → SIEM"
+        }
+      ],
+      "omissions": [
+        "Azure region and ZRS vs. GZRS redundancy are configurable per deployment.",
+        "Azure Firewall Standard vs. Premium (IDPS/TLS inspection) confirm per security policy.",
+        "Lakebase HA CU min/max range, classic CDC VM counts, and Foundry Standard vs. PTU sizing depend on volume inputs."
+      ]
+    }
+  },
+  "modules": []
+}

@@ -1,0 +1,714 @@
+{
+  "umf": "0.10.0",
+  "id": "visual:databricks-recommended-architecture",
+  "vocabularies": {
+    "umf.visual": {
+      "version": "1.6.0"
+    }
+  },
+  "extensions": {
+    "umf.visual": {
+      "id": "databricks-recommended-architecture",
+      "kind": "flow",
+      "form": "architecture",
+      "title": "Recommended Azure & Databricks platform footprint",
+      "question": "How do the enterprise's Azure landing zone, Databricks trust-tier workspaces, and flagship workloads (Web Apps & Data Pipelines) fit together?",
+      "takeaway": "Everything runs in the enterprise's Entra tenant across five Azure CAF subscriptions: Platform (connectivity, management) and Landing Zones / Corp (dedicated data-management Data Management Landing Zone for Governance, data-platform-nonprod, data-platform-prod). Governance (admin) and Confidential workspaces use Databricks' Isolated tier; Internal workspaces use the Hardened tier. Dashed boxes mark target or optional controls.",
+      "audience": "executive",
+      "source": {
+        "path": "azure/docs/architecture.md"
+      },
+      "invariants": [
+        {
+          "id": "inv-corp-tenant",
+          "label": "Enterprise Azure tenant only",
+          "value": "5 CAF subscriptions + MG Policy",
+          "detail": "Platform (connectivity, management) and Corp Landing Zones (data-management Data Management Landing Zone, data-platform-nonprod, data-platform-prod) inherit Management Group Azure Policy guardrails.",
+          "scope": [
+            "az-id",
+            "az-net",
+            "az-store",
+            "az-ai-obs",
+            "rws"
+          ]
+        },
+        {
+          "id": "inv-no-public",
+          "label": "No public ingress (Isolated)",
+          "value": "Private Link + Hub Firewall",
+          "detail": "Governance (admin) and Confidential workspaces disable public network access and route all classic egress through Azure Firewall; serverless uses NCC + deny-all policy.",
+          "scope": [
+            "az-net",
+            "rws",
+            "gov-ws"
+          ]
+        },
+        {
+          "id": "inv-admin-sep",
+          "label": "Admins hold no data access",
+          "value": "PIM + isolated ownership",
+          "detail": "Admin roles are PIM-eligible only; governance runs in an Isolated Private Link only admin workspace; sensitive catalogs are owned by no-member groups and bound ISOLATED.",
+          "scope": [
+            "users",
+            "az-id",
+            "gov-ws",
+            "uc"
+          ]
+        }
+      ],
+      "flows": [
+        {
+          "id": "flow-workload-access",
+          "title": "Workload 1: Databricks Apps access",
+          "goal": "Users reach Web Apps privately over VDI or Zero Trust direct access with Entra SSO, Private Link and Unity Catalog AI Gateway.",
+          "steps": [
+            {
+              "id": "s1",
+              "title": "Authenticate via Entra ID (VDI or Zero Trust)",
+              "caption": "Enterprise users on VDI or compliant Zero Trust endpoints sign in with Entra SSO and Conditional Access; admins activate PIM just-in-time.",
+              "focus": [
+                "users",
+                "az-id"
+              ]
+            },
+            {
+              "id": "s2",
+              "title": "Traverse Hub Firewall or Zero Trust to Private Link",
+              "caption": "Traffic routes through ExpressRoute/VPN + Azure Firewall (VDI) or the Zero Trust Private Access (Target) connector (direct) to front-end Private Link endpoints.",
+              "focus": [
+                "users",
+                "az-net",
+                "rws"
+              ]
+            },
+            {
+              "id": "s3",
+              "title": "Run Web Apps serverless-first on confidential-prod",
+              "caption": "Databricks App, HA Lakebase and Unity Catalog AI Gateway (routing to Azure OpenAI / Foundry) run inside confidential-prod (Isolated tier).",
+              "focus": [
+                "rws",
+                "uc-webapp",
+                "az-ai-obs"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "flow-hub-ingestion",
+          "title": "Workload 2: Data Pipelines (SQL Server CDC & Auto Loader)",
+          "goal": "Ingest On-prem SQL Server & ERP, Enterprise SQL/SaaS and SaaS APIs into Unity Catalog medallion tables and operational Lakebase.",
+          "steps": [
+            {
+              "id": "i1",
+              "title": "Connect from enterprise systems via Azure Connectivity Hub",
+              "caption": "On-prem SQL Server, ERP, and HRIS sources traverse ExpressRoute/VPN and Azure Firewall privately.",
+              "focus": [
+                "sources",
+                "az-net"
+              ]
+            },
+            {
+              "id": "i2",
+              "title": "Ingest & curate via Lakeflow into Unity Catalog & Lakebase",
+              "caption": "Classic VNet-injected CDC + Auto Loader land Bronze/Silver/Gold in Unity Catalog (ADLS Gen2 + RSA-HSM CMK) and sync operational tables to Lakebase.",
+              "focus": [
+                "rws",
+                "uc",
+                "abac",
+                "az-store",
+                "uc-hub"
+              ]
+            },
+            {
+              "id": "i3",
+              "title": "Serve Databricks Apps, Enterprise SQL/SaaS & BI",
+              "caption": "Curated Unity Catalog tables and Lakebase serve Web Apps, Enterprise SQL/SaaS and BI.",
+              "focus": [
+                "uc-hub",
+                "uc-webapp",
+                "uc",
+                "az-id"
+              ]
+            }
+          ]
+        },
+        {
+          "id": "flow-iac",
+          "title": "Azure & Databricks IaC delivery",
+          "goal": "Reproducible enterprise-operated deployment with Azure Policy, OpenTofu and SIEM audit.",
+          "steps": [
+            {
+              "id": "d1",
+              "title": "Provision via OpenTofu & VNet runners",
+              "caption": "Enterprise-owned OpenTofu roots provision Azure subscriptions, VNets, Key Vault HSM, workspaces and app modules via federated OIDC.",
+              "focus": [
+                "iac",
+                "rws",
+                "ows",
+                "gov-ws"
+              ]
+            },
+            {
+              "id": "d2",
+              "title": "Audit to Azure Monitor, Log Analytics & SIEM",
+              "caption": "Diagnostic logs, firewall flows and system.access.audit flow to Log Analytics and onward to the enterprise SIEM.",
+              "focus": [
+                "rws",
+                "az-ai-obs"
+              ]
+            }
+          ]
+        }
+      ],
+      "groups": [
+        {
+          "id": "u",
+          "label": "Users and operators",
+          "role": "zone",
+          "tier": 1
+        },
+        {
+          "id": "fn",
+          "label": "Enterprise on-premises & SaaS sources",
+          "role": "zone",
+          "tier": 1
+        },
+        {
+          "id": "az",
+          "label": "Microsoft Azure Landing Zone (CAF Platform & Corp subscriptions: connectivity, management, data-management, non-prod & prod)",
+          "role": "zone",
+          "tier": 2
+        },
+        {
+          "id": "dbx",
+          "label": "Azure Databricks: trust-tier workspaces & unified governance",
+          "role": "zone",
+          "tier": 3
+        },
+        {
+          "id": "own",
+          "label": "Flagship use cases, entitlements & infrastructure as code",
+          "role": "zone",
+          "tier": 4
+        }
+      ],
+      "nodes": [
+        {
+          "id": "users",
+          "label": "Enterprise users & operators",
+          "detail": "VDI or Zero Trust direct; admins PIM-only",
+          "role": "actor",
+          "group": "u",
+          "provider": "user",
+          "summary": "Business users, editors, analysts and platform operators reaching workspaces either through VDI over enterprise WAN or directly from compliant managed devices via Zero Trust Network Access (ZTNA). All admin roles are just-in-time via PIM.",
+          "attributes": [
+            {
+              "label": "Access paths",
+              "value": "VDI (WAN) + Zero Trust direct (ZTNA)"
+            },
+            {
+              "label": "Admin model",
+              "value": "PIM-eligible only (no standing admins)"
+            }
+          ]
+        },
+        {
+          "id": "sources",
+          "label": "Enterprise systems of record",
+          "detail": "On-prem SQL Server, SQL, ERP, SaaS, file shares",
+          "role": "external",
+          "group": "fn",
+          "provider": "external",
+          "summary": "Core enterprise estates feeding Data Pipelines and downstream apps. Always ingested via pipelines; apps never query on-prem systems directly."
+        },
+        {
+          "id": "az-id",
+          "label": "Entra ID & Azure Policy",
+          "detail": "Identity, governance & Azure subscription guardrails",
+          "role": "external",
+          "group": "az",
+          "provider": "azure",
+          "drilldown": "databricks-governance-isolation",
+          "artifacts": [
+            "azure/foundation/deploy_principals.tf",
+            "azure/foundation/run_as_principals.tf",
+            "azure/examples/five-workspace-caf/foundation-root/main.tf"
+          ],
+          "parts": [
+            {
+              "id": "p-entra",
+              "label": "Microsoft Entra ID",
+              "detail": "SSO, AIM groups, PIM, Conditional Access, OIDC"
+            },
+            {
+              "id": "p-policy",
+              "label": "Azure Policy Guardrails",
+              "detail": "Region, approved VM SKUs, no public storage, diagnostic forwarding"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Automatic identity management",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/admin/users-groups/automatic-identity-management/",
+              "kind": "doc"
+            },
+            {
+              "label": "Azure CAF: Landing zone architecture",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/",
+              "kind": "doc"
+            },
+            {
+              "label": "Azure CAF: Management groups & subscriptions",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-area/resource-org-management-groups",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "az-net",
+          "label": "Azure Connectivity Hub",
+          "detail": "Hub VNet, Firewall, ExpressRoute, Zero Trust & Private Link",
+          "role": "external",
+          "group": "az",
+          "provider": "azure",
+          "drilldown": "databricks-network-topology",
+          "parts": [
+            {
+              "id": "p-fw",
+              "label": "Azure Firewall & ExpressRoute",
+              "detail": "VDI / WAN ingress, UDR forced egress, FQDN allowlist, VPN"
+            },
+            {
+              "id": "p-ztna",
+              "label": "Zero Trust Private Access (Target)",
+              "detail": "Entra Private Access / ZTNA connector for direct device access"
+            },
+            {
+              "id": "p-pl",
+              "label": "Private Link & DNS Resolver",
+              "detail": "Front-end & back-end workspace Private Link, storage/Key Vault endpoints, private zones"
+            }
+          ],
+          "artifacts": [
+            "azure/tf/modules/hub/main.tf",
+            "azure/tf/modules/virtual_network/main.tf",
+            "azure/foundation/network.tf",
+            "azure/foundation/modules/storage_perimeter/main.tf"
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Isolated environment",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/network/deployment-architecture/isolated-environment",
+              "kind": "doc"
+            },
+            {
+              "label": "Inbound Private Link",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/network/front-end/front-end-private-connect",
+              "kind": "doc"
+            },
+            {
+              "label": "Azure CAF: Network topology & connectivity",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/ready/landing-zone/design-area/network-topology-and-connectivity",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "az-store",
+          "label": "Azure Storage & Key Vault HSM",
+          "detail": "Customer-owned data plane & enterprise-held encryption keys",
+          "role": "store",
+          "group": "az",
+          "provider": "azure",
+          "parts": [
+            {
+              "id": "p-adls",
+              "label": "ADLS Gen2 (per catalog)",
+              "detail": "ZRS/GZRS, shared keys off, public access off, Access Connector"
+            },
+            {
+              "id": "p-kv",
+              "label": "Premium Key Vault (RSA-HSM)",
+              "detail": "RSA-HSM 4096 CMKs for managed services & catalog storage"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/catalog_storage.tf",
+            "azure/foundation/key_vault.tf"
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Customer-managed keys",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/keys/customer-managed-keys",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "az-ai-obs",
+          "label": "Azure OpenAI / Foundry & Monitor",
+          "detail": "Enterprise AI endpoints & centralized Azure SIEM feed",
+          "role": "external",
+          "group": "az",
+          "provider": "azure",
+          "artifacts": [
+            "azure/foundation/gateway.tf",
+            "azure/foundation/workspace.tf",
+            "azure/workspace/system_billing.tf"
+          ],
+          "parts": [
+            {
+              "id": "p-fnd",
+              "label": "Azure OpenAI / Foundry",
+              "detail": "Enterprise-contracted zero-retention LLM endpoints (Private Link)",
+              "maturity": "public-preview"
+            },
+            {
+              "id": "p-mon",
+              "label": "Azure Monitor & Log Analytics",
+              "detail": "Diagnostics, flow logs & audit -> enterprise SIEM",
+              "maturity": "ga"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Azure CAF: AI landing zone readiness",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/scenarios/ai/ready",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "rws",
+          "label": "Confidential tier (Isolated)",
+          "detail": "Classic VNet-injected + serverless-first; 1 VNet each; Private Link only",
+          "role": "platform",
+          "group": "dbx",
+          "provider": "databricks",
+          "drilldown": "databricks-network-topology",
+          "parts": [
+            {
+              "id": "r-prod",
+              "label": "confidential-prod",
+              "detail": "data-platform-prod sub; regulated confidential data"
+            },
+            {
+              "id": "r-nonprod",
+              "label": "confidential-nonprod",
+              "detail": "data-platform-nonprod sub; masked QA & PR branches"
+            }
+          ],
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/tf/modules/workspace/main.tf",
+            "azure/examples/five-workspace-caf/foundation-root/confidential-prod.example.tfvars"
+          ],
+          "attributes": [
+            {
+              "label": "Open questions",
+              "value": "region & sizing parameters"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "VNet injection",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/security/network/classic/vnet-inject",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "ows",
+          "label": "Internal tier (Hardened)",
+          "detail": "Public & internal non-regulated data; context-based ingress",
+          "role": "platform",
+          "group": "dbx",
+          "provider": "databricks",
+          "artifacts": [
+            "azure/foundation/workspace.tf",
+            "azure/examples/five-workspace-caf/foundation-root/internal-prod.example.tfvars"
+          ],
+          "parts": [
+            {
+              "id": "w-int-nonprod",
+              "label": "internal-nonprod",
+              "detail": "Sandbox & early dev (web apps dev, synthetic data)"
+            },
+            {
+              "id": "w-int-prod",
+              "label": "internal-prod",
+              "detail": "Live enterprise tools on non-regulated internal & public data"
+            }
+          ],
+          "maturity": "ga"
+        },
+        {
+          "id": "gov-ws",
+          "label": "Governance (admin, Isolated)",
+          "detail": "data-management sub (CAF Data Management Landing Zone); Private Link only; PIM-gated",
+          "role": "platform",
+          "group": "dbx",
+          "provider": "databricks",
+          "drilldown": "databricks-governance-isolation",
+          "artifacts": [
+            "azure/tf/modules/sat/main.tf",
+            "azure/tf/modules/serverless_workspace/main.tf",
+            "azure/examples/five-workspace-caf/foundation-root/admin.example.tfvars"
+          ],
+          "attributes": [
+            {
+              "label": "Network tier",
+              "value": "Isolated (Private Link only, public access disabled)"
+            },
+            {
+              "label": "Data access",
+              "value": "None — governs Unity Catalog & workspaces via API only"
+            }
+          ],
+          "maturity": "ga",
+          "summary": "Dedicated Governance control plane in its own CAF Data Management Landing Zone subscription (data-management), isolated from both non-prod and prod workload contributors. Runs Unity Catalog APIs, SAT scans, and audit queries with zero data workloads.",
+          "links": [
+            {
+              "label": "Azure CAF: Data management landing zone",
+              "href": "https://learn.microsoft.com/en-us/azure/cloud-adoption-framework/scenarios/cloud-scale-analytics/architectures/data-management-landing-zone",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "uc",
+          "label": "Unity Catalog & Gateway",
+          "detail": "ISOLATED bindings, ABAC & AI/MCP runtime governance",
+          "role": "platform",
+          "group": "dbx",
+          "provider": "databricks",
+          "drilldown": "databricks-governance-isolation",
+          "artifacts": [
+            "azure/foundation/metastore.tf",
+            "azure/workspace/catalogs.tf",
+            "azure/workspace/modules/ai_gateway/main.tf",
+            "azure/tf/modules/catalog/main.tf"
+          ],
+          "parts": [
+            {
+              "id": "uc-cat",
+              "label": "Unity Catalog",
+              "detail": "ISOLATED catalogs, governance group owners, lineage & Volumes"
+            },
+            {
+              "id": "uc-gw",
+              "label": "Unity Catalog AI Gateway",
+              "detail": "Model & MCP registry, spend caps, routing to Foundry"
+            }
+          ],
+          "maturity": "ga",
+          "links": [
+            {
+              "label": "Unity Catalog best practices",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/best-practices",
+              "kind": "doc"
+            },
+            {
+              "label": "Unity Catalog AI Gateway",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/ai-gateway/",
+              "kind": "doc"
+            }
+          ]
+        },
+        {
+          "id": "abac",
+          "label": "ABAC & access boundaries (Target)",
+          "detail": "Governed tags, row filters & column masks (table GA)",
+          "role": "platform",
+          "group": "dbx",
+          "provider": "databricks",
+          "drilldown": "databricks-governance-isolation",
+          "maturity": "open",
+          "links": [
+            {
+              "label": "ABAC in Unity Catalog",
+              "href": "https://learn.microsoft.com/en-us/azure/databricks/data-governance/unity-catalog/abac/",
+              "kind": "doc"
+            }
+          ],
+          "status": "unknown"
+        },
+        {
+          "id": "uc-webapp",
+          "label": "Workload 1: Databricks Apps",
+          "detail": "Databricks App + HA Lakebase + AI Search & Builder",
+          "role": "own",
+          "group": "own",
+          "provider": "custom",
+          "artifacts": [
+            "azure/workspace/lakebase.tf",
+            "azure/workspace/sql_warehouse.tf",
+            "azure/workspace/gateway.tf"
+          ],
+          "summary": "Databricks Apps, Lakebase & AI Gateway running serverless-first on confidential-prod (Isolated); consumes curated Unity Catalog feeds from Lakebase.",
+          "maturity": "planned"
+        },
+        {
+          "id": "uc-hub",
+          "label": "Workload 2: Data Pipelines",
+          "detail": "On-prem SQL Server, ERP & SaaS APIs -> Lakeflow -> Unity Catalog & Lakebase",
+          "role": "own",
+          "group": "own",
+          "provider": "custom",
+          "artifacts": [
+            "azure/workspace/catalogs.tf",
+            "azure/workspace/schemas.tf",
+            "azure/workspace/volumes.tf"
+          ],
+          "summary": "Lakeflow Connect (SQL Server CDC) and Serverless Auto Loader ingest enterprise systems of record into Unity Catalog and Lakebase.",
+          "maturity": "planned"
+        },
+        {
+          "id": "ent",
+          "label": "Entitlement source",
+          "detail": "Authoritative feed for data access boundaries",
+          "role": "own",
+          "group": "own",
+          "provider": "custom",
+          "status": "unknown",
+          "statusLabel": "Configurable per deployment",
+          "summary": "Authoritative enterprise system for entitlement group membership (manual until automated entitlement sync is connected). Target integration; until then data access boundaries are manual.",
+          "maturity": "open"
+        },
+        {
+          "id": "iac",
+          "label": "OpenTofu & Bundles",
+          "detail": "Platform foundation + workspace modules + VNet CI runners",
+          "role": "own",
+          "group": "own",
+          "provider": "custom",
+          "artifacts": [
+            "azure/examples/five-workspace-caf/foundation-root/main.tf",
+            "azure/examples/five-workspace-caf/workspace-root/main.tf",
+            "azure/ENTERPRISE.md"
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "id": "users--id",
+          "from": "users",
+          "to": "az-id",
+          "label": "SSO / PIM"
+        },
+        {
+          "id": "users--net",
+          "from": "users",
+          "to": "az-net#p-fw",
+          "label": "VDI",
+          "emphasis": "focus"
+        },
+        {
+          "id": "users--ztna",
+          "from": "users",
+          "to": "az-net#p-ztna",
+          "label": "Zero Trust direct",
+          "emphasis": "focus"
+        },
+        {
+          "id": "src--net",
+          "from": "sources",
+          "to": "az-net",
+          "label": "ExpressRoute / VPN"
+        },
+        {
+          "id": "net--rws",
+          "from": "az-net",
+          "to": "rws",
+          "label": "Private Link",
+          "emphasis": "focus"
+        },
+        {
+          "id": "net--gov",
+          "from": "az-net",
+          "to": "gov-ws",
+          "label": "Private Link"
+        },
+        {
+          "id": "net--ows",
+          "from": "az-net",
+          "to": "ows",
+          "label": "Hardened ingress"
+        },
+        {
+          "id": "rws--uc",
+          "from": "rws",
+          "to": "uc",
+          "label": "governed access",
+          "kind": "data"
+        },
+        {
+          "id": "uc--store",
+          "from": "uc",
+          "to": "az-store#p-adls",
+          "label": "ADLS + CMK",
+          "kind": "data"
+        },
+        {
+          "id": "uc--ai",
+          "from": "uc",
+          "to": "az-ai-obs#p-fnd",
+          "label": "Foundry & audit"
+        },
+        {
+          "id": "abac--uc",
+          "from": "abac",
+          "to": "uc",
+          "label": "row/col filters",
+          "kind": "data"
+        },
+        {
+          "id": "webapp--rws",
+          "from": "uc-webapp",
+          "to": "rws",
+          "label": "App + Lakebase",
+          "emphasis": "focus"
+        },
+        {
+          "id": "hub--uc",
+          "from": "uc-hub",
+          "to": "uc",
+          "label": "Lakeflow -> Unity Catalog & LB",
+          "emphasis": "focus",
+          "kind": "data"
+        },
+        {
+          "id": "hub--webapp",
+          "from": "uc-hub",
+          "to": "uc-webapp",
+          "label": "feeds domain access groups",
+          "kind": "data"
+        },
+        {
+          "id": "ent--abac",
+          "from": "ent",
+          "to": "abac",
+          "label": "feeds",
+          "status": "unknown",
+          "maturity": "open"
+        },
+        {
+          "id": "iac--rws",
+          "from": "iac",
+          "to": "rws",
+          "label": "provisions"
+        }
+      ],
+      "omissions": [
+        "Azure region and data residency are not yet set ; metastore and Lakebase cannot move once created.",
+        "Sizing and SKU estimates await volume inputs ; account-console private access is Beta."
+      ]
+    }
+  },
+  "modules": []
+}
