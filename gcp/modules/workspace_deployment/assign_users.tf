@@ -21,13 +21,15 @@ resource "databricks_mws_permission_assignment" "resource_owner_admin" {
   depends_on   = [time_sleep.wait_for_workspace_apis]
 }
 
-# Optional: IP access list configuration.
-# Uncomment to enable IP-based access restrictions on the workspace.
-#
-# resource "databricks_ip_access_list" "allowed_list" {
-#   provider     = databricks.workspace
-#   label        = "allow_in"
-#   list_type    = "ALLOW"
-#   ip_addresses = var.ip_addresses
-#   depends_on   = [databricks_mws_workspaces.this]
-# }
+# IP access list: ALLOW list built from var.ip_addresses.
+# Enforcement (enableIpAccessLists in databricks_workspace_conf.this) is only
+# turned on when this list exists; it stays off when var.ip_addresses is empty
+# or during serverless workspace deployments.
+resource "databricks_ip_access_list" "allowed_list" {
+  count        = length(var.ip_addresses) > 0 && !var.serverless_workspace_deployment ? 1 : 0
+  provider     = databricks.workspace
+  label        = "allow_in"
+  list_type    = "ALLOW"
+  ip_addresses = var.ip_addresses
+  depends_on   = [time_sleep.wait_for_workspace_apis]
+}

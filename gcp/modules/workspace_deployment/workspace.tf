@@ -53,13 +53,17 @@ resource "databricks_workspace_conf" "this" {
   provider = databricks.workspace
 
   custom_config = {
-    "enableIpAccessLists"    = "true"
+    "enableIpAccessLists"    = length(var.ip_addresses) > 0 ? "true" : "false"
     "enableVerboseAuditLogs" = "true"
     "enableDbfsFileBrowser"  = "false"
     "maxTokenLifetimeDays"   = "90"
   }
 
-  depends_on = [databricks_mws_workspaces.this]
+  # Enforcement above is only safe once the ALLOW list from var.ip_addresses exists.
+  depends_on = [
+    databricks_mws_workspaces.this,
+    databricks_ip_access_list.allowed_list,
+  ]
 }
 
 # Account-level permission assignment APIs are not immediately available after
