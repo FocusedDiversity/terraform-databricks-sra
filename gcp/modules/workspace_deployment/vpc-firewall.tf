@@ -39,7 +39,7 @@ resource "google_compute_firewall" "db_subnet_ingress" {
 }
 
 resource "google_compute_firewall" "deny_egress" {
-  count = (var.harden_network && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
   ]
@@ -55,7 +55,7 @@ resource "google_compute_firewall" "deny_egress" {
 }
 
 resource "google_compute_firewall" "from_gcp_healthcheck" {
-  count = (var.harden_network && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
   ]
@@ -72,7 +72,7 @@ resource "google_compute_firewall" "from_gcp_healthcheck" {
 }
 
 resource "google_compute_firewall" "to_gcp_healthcheck" {
-  count = (var.harden_network && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
   ]
@@ -89,7 +89,7 @@ resource "google_compute_firewall" "to_gcp_healthcheck" {
 }
 
 resource "google_compute_firewall" "to_gcp_psc" {
-  count = (var.harden_network && var.use_psc && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && var.use_psc && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
   ]
@@ -106,7 +106,7 @@ resource "google_compute_firewall" "to_gcp_psc" {
 }
 
 resource "google_compute_firewall" "egress_intra_subnet" {
-  count = (var.harden_network && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
     google_compute_subnetwork.network-with-private-secondary-ip-ranges,
@@ -123,7 +123,7 @@ resource "google_compute_firewall" "egress_intra_subnet" {
 }
 
 resource "google_compute_firewall" "to_databricks_control_plane" {
-  count = (var.harden_network && !var.use_psc && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && !var.use_psc && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
   ]
@@ -140,7 +140,7 @@ resource "google_compute_firewall" "to_databricks_control_plane" {
 }
 
 resource "google_compute_firewall" "to_google_apis" {
-  count = (var.harden_network && !var.serverless_workspace_deployment) ? 1 : 0
+  count = (var.harden_network && !var.use_existing_vpc && !var.serverless_workspace_deployment) ? 1 : 0
   depends_on = [
     google_compute_network.dbx_private_vpc,
   ]
