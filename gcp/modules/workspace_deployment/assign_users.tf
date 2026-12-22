@@ -31,5 +31,5 @@ resource "databricks_ip_access_list" "allowed_list" {
   label        = "allow_in"
   list_type    = "ALLOW"
   ip_addresses = var.ip_addresses
-  depends_on   = [time_sleep.wait_for_workspace_apis]
+  depends_on   = [databricks_mws_workspaces.this]
 }
